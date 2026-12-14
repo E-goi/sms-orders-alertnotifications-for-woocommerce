@@ -323,10 +323,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 			$value = wp_unslash( $value );
 
 			if ( substr( $key, -6 ) === '_color' ) {
-				// Hex color, or a plain CSS color name such as "red".
-				$value         = trim( $value );
-				$color         = sanitize_hex_color( $value );
-				$clean[ $key ] = $color ? $color : ( preg_match( '/^[a-z]{3,20}$/i', $value ) ? $value : '' );
+				$clean[ $key ] = Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $value );
 			} elseif ( in_array( $key, $textarea_fields, true ) ) {
 				$clean[ $key ] = sanitize_textarea_field( $value );
 			} else {
@@ -453,9 +450,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 
 					if ( ! $order->is_paid() && ! in_array( $order->get_id(), $order_ids ) &&
 						$recipient_options['egoi_email_reminders'] && array_key_exists( $order->get_payment_method(), $this->helper->payment_map ) ) {
-							set_transient( 'teste_egoi_1', $order->get_data() );
-
-						$message      = $this->helper->smsonw_get_tags_content( $order_data, $text );
+						$message      = $this->helper->smsonw_get_tags_content( $order_data, $text, false, true );
 						$send_message = $message ? true : false;
 
 					} elseif ( ! $order->is_paid() && ! in_array( $order->get_id(), $order_ids ) &&
@@ -463,7 +458,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 
 						$code = $this->smsonw_get_billet_code( $order->get_id() );
 						if ( $code ) {
-							$message      = $this->helper->smsonw_get_tags_content( $order_data, $text, $code );
+							$message      = $this->helper->smsonw_get_tags_content( $order_data, $text, $code, true );
 							$send_message = $message ? true : false;
 						}
 					}

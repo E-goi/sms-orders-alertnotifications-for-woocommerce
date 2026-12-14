@@ -606,9 +606,11 @@ Obrigado',
 	 * @param string $order Order.
 	 * @param string $message Message.
 	 * @param mixed  $billet_code Code.
+	 * @param bool   $html        True when the message is sent as HTML (e-mail): the text and every tag value
+	 *                            are escaped, only the Multibanco table keeps its markup.
 	 * @return string
 	 */
-	public function smsonw_get_tags_content( $order, $message, $billet_code = false ) {
+	public function smsonw_get_tags_content( $order, $message, $billet_code = false, $html = false ) {
 		$codes        = $this->smsonw_get_tracking_codes( $order['id'] );
 		$carriers     = $this->smsonw_get_tracking_carriers( true );
 		$carriers_url = $this->smsonw_get_tracking_carriers_urls( true );
@@ -660,19 +662,26 @@ Obrigado',
 			}
 		}
 
-		foreach ( $tags as $tag => $content ) {
-			if ( '%ref%' === $tag && $this->smsonw_get_payment_data( $order, 'ref' ) === false ) {
-				$message = str_replace( 'Ref. %ref%', '', $message );
-				continue;
-			}
-			if ( '%ent%' === $tag && $this->smsonw_get_payment_data( $order, 'ent' ) === false ) {
-				$message = str_replace( 'Ent. %ent%', '', $message );
-				continue;
-			}
-			$message = str_replace( $tag, $content, $message );
+		if ( false === $reference ) {
+			$message = str_replace( 'Ref. %ref%', '', $message );
+			unset( $tags['%ref%'] );
+		}
+		if ( false === $entity ) {
+			$message = str_replace( 'Ent. %ent%', '', $message );
+			unset( $tags['%ent%'] );
 		}
 
-		return $message;
+		if ( $html ) {
+			$message = esc_html( $message );
+			foreach ( $tags as $tag => $content ) {
+				if ( '%mb_table%' !== $tag ) {
+					$tags[ $tag ] = esc_html( (string) $content );
+				}
+			}
+		}
+
+		// One pass: text that comes from a tag value (e.g. a billing name such as "%mb_table%") is never expanded again.
+		return strtr( $message, array_map( 'strval', $tags ) );
 	}
 
 	/**
@@ -703,7 +712,11 @@ Obrigado',
 			$val = 'Valor: ';
 		}
 
-		$img = '<img src="' . $img_src . '" style="width:70%;display:block;margin-left: auto; margin-right: auto; padding:10px 0 10px 0">';
+		$entity    = esc_html( (string) $entity );
+		$reference = esc_html( (string) $reference );
+		$total     = esc_html( (string) $total );
+
+		$img = '<img src="' . esc_url( $img_src ) . '" style="width:70%;display:block;margin-left: auto; margin-right: auto; padding:10px 0 10px 0">';
 
 		$content = '<table style="width:50%;margin-left: auto !important; margin-right: auto !important;" >
         <tbody>
@@ -830,12 +843,14 @@ Obrigado',
 	public function smsonw_send_email( $email, $message, $order ) {
 
 		$subject = '[' . get_bloginfo( 'name' ) . ']:' . __( 'Order', 'smart-marketing-addon-sms-order' ) . ' #' . $order . ' - ' . __( 'Payment reminder', 'smart-marketing-addon-sms-order' );
-		// The message carries customer data (order tags): escape it, the e-mail is sent as HTML.
-		$content = str_replace( array( '\n' ), '<br>', esc_html( $message ) );
+		// $message comes from smsonw_get_tags_content( ..., true ): already escaped, except the Multibanco table.
+		$content = str_replace( array( '\n' ), '<br>', $message );
 
 		$title     = get_bloginfo( 'name' );
 		$thumbnail = '';
 		$blog_info = array(
+			'title'       => get_bloginfo( 'name' ),
+			'url'         => home_url( '/' ),
 			'description' => get_bloginfo( 'description' ),
 		);
 
@@ -866,10 +881,12 @@ Obrigado',
 	 */
 	public function smsonw_clean_customer_text( $text, $max_length = 50 ) {
 		$text = wp_strip_all_tags( (string) $text );
-		$text = preg_replace( '#\b(?:https?://|www\.)\S*#iu', '', $text );
-		$text = preg_replace( '#\b[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}(?:/\S*)?#iu', '', $text );
-		$text = str_replace( array( '<', '>' ), '', $text );
-		$text = trim( preg_replace( '/\s+/u', ' ', $text ) );
+		// Only characters used in names: no ":", "/", "@", "%", "<", ">" left to build a link or a tag.
+		$text = preg_replace( "/[^\\p{L}\\p{M}\\p{N} '.\\-]+/u", ' ', $text );
+		// Then drop anything that still looks like a domain name ("evil.pt", "www.evil.com") or an IPv4 address.
+		$text = preg_replace( '/[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)*\\.[\\p{L}]{2,}/u', ' ', $text );
+		$text = preg_replace( '/\\d{1,3}(?:\\s*\\.\\s*\\d{1,3}){3}/u', ' ', $text );
+		$text = trim( preg_replace( '/\\s+/u', ' ', $text ) );
 
 		return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, $max_length ) : substr( $text, 0, $max_length );
 	}
@@ -894,8 +911,9 @@ Obrigado',
 	 *
 	 * Orders can be created by anyone through the checkout, so these SMS are limited:
 	 * - the customer number must be valid, with a cap per number (stops flooding one person);
-	 * - orders placed by guests have a cap per customer IP and a global cap per hour. The order IP
-	 *   comes from forwarding headers and can be forged, so the global cap is what bounds the cost.
+	 * - orders placed by guests, or by accounts without any paid order (anyone can register), have a cap
+	 *   per customer IP and a global cap per hour. The order IP comes from forwarding headers and can be
+	 *   forged, so the global cap is what bounds the cost.
 	 *
 	 * @param string       $recipient Recipient ("prefix-number").
 	 * @param string       $message   Message.
@@ -913,8 +931,11 @@ Obrigado',
 			return false;
 		}
 
-		if ( $customer && ! self::smsonw_is_valid_recipient( $recipient ) ) {
-			return false;
+		if ( $customer ) {
+			$recipient = self::smsonw_strip_national_zeros( $recipient );
+			if ( ! self::smsonw_is_valid_recipient( $recipient ) ) {
+				return false;
+			}
 		}
 
 		$limits = array();
@@ -923,7 +944,7 @@ Obrigado',
 			$limits[] = array( 'egoi_sms_order_num_' . md5( $recipient ), (int) apply_filters( 'egoi_sms_order_max_per_number', 6, $order ), DAY_IN_SECONDS );
 		}
 
-		if ( 0 === (int) $order->get_customer_id() ) {
+		if ( ! self::smsonw_is_trusted_customer( $order ) ) {
 			$ip = (string) $order->get_customer_ip_address();
 			if ( '' !== $ip ) {
 				$limits[] = array( 'egoi_sms_order_ip_' . md5( $ip ), (int) apply_filters( 'egoi_sms_order_max_per_ip', 20, $order ), HOUR_IN_SECONDS );
@@ -942,6 +963,70 @@ Obrigado',
 		}
 
 		return $this->smsonw_send_sms( $recipient, $message, $type, $order->get_id() );
+	}
+
+	/**
+	 * Keep a color only if it is a hex color or a plain CSS color name ("red"); anything else gives "".
+	 *
+	 * Used when saving the settings and when printing them inside <style>, so values saved by older versions are covered.
+	 *
+	 * @param mixed $value Color.
+	 *
+	 * @return string
+	 */
+	public static function smsonw_css_color( $value ) {
+		$value = is_scalar( $value ) ? trim( (string) $value ) : '';
+		$hex   = sanitize_hex_color( $value );
+		if ( $hex ) {
+			return $hex;
+		}
+		return preg_match( '/^[a-z]{3,20}$/i', $value ) ? $value : '';
+	}
+
+	/**
+	 * Whether the order belongs to a customer account with at least one completed order.
+	 *
+	 * "Completed" is set by the shop, unlike "paying customer", which WooCommerce sets as soon as an
+	 * order is processing (a cash on delivery order is processing without any payment).
+	 *
+	 * @param WC_Order $order Order.
+	 *
+	 * @return bool
+	 */
+	private static function smsonw_is_trusted_customer( $order ) {
+		static $cache = array();
+
+		$customer_id = (int) $order->get_customer_id();
+		if ( $customer_id <= 0 ) {
+			return false;
+		}
+		if ( ! isset( $cache[ $customer_id ] ) ) {
+			$completed               = wc_get_orders(
+				array(
+					'customer_id' => $customer_id,
+					'status'      => array( 'wc-completed' ),
+					'limit'       => 1,
+					'return'      => 'ids',
+				)
+			);
+			$cache[ $customer_id ] = ! empty( $completed );
+		}
+		return $cache[ $customer_id ];
+	}
+
+	/**
+	 * Remove the leading zeros of the national number ("351-0912..." -> "351-912..."), so the same phone
+	 * written in another way cannot get around the per number cap.
+	 *
+	 * @param string $recipient Recipient ("prefix-number").
+	 *
+	 * @return string
+	 */
+	public static function smsonw_strip_national_zeros( $recipient ) {
+		if ( is_string( $recipient ) && preg_match( '/^([1-9][0-9]{0,3})-0+([0-9]+)$/', $recipient, $parts ) ) {
+			return $parts[1] . '-' . $parts[2];
+		}
+		return $recipient;
 	}
 
 	/**
