@@ -143,16 +143,6 @@ function run_smart_marketing_addon_sms_order() {
 }
 
 /**
- * Begins plugin action.
- *
- * @param function $action action function.
- */
-function egoi_woo_run_smart_marketing_addon_sms_order_action( $action ) {
-	$plugin = new Smart_Marketing_Addon_Sms_Order_Public();
-	$plugin->$action();
-}
-
-/**
  * Restore an abandoned cart from an SMS recovery link.
  *
  * The cart is only restored for a valid, single use sid_eg token stored server side;
@@ -174,16 +164,6 @@ function egoi_add_multiple_products_to_cart( $url = false ) {
 }
 
 add_action( 'wp_loaded', 'egoi_add_multiple_products_to_cart', 15 );
-add_action( 'wp_ajax_process_cellphone', 'egoi_woo_process_cellphone' );
-add_action( 'wp_ajax_nopriv_process_cellphone', 'egoi_woo_process_cellphone' );
-
-/**
- * Process cellphone
- */
-function egoi_woo_process_cellphone() {
-	egoi_woo_run_smart_marketing_addon_sms_order_action( __FUNCTION__ );
-}
-
 /**
  * Add new interval to WordPress cron schedules
  *

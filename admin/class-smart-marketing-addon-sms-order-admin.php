@@ -871,7 +871,8 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 		if ( isset( $data['link'] ) ) {
 			global $wpdb;
 
-			$code = uniqid();
+			// Unguessable code for the public billet link (column is VARCHAR(16): 8 random bytes = 16 hex).
+			$code = bin2hex( random_bytes( 8 ) );
 
 			$wpdb->insert(
 				"{$wpdb->prefix}egoi_sms_order_billets",
