@@ -139,10 +139,11 @@ Just click on the link available at the info screen, register an account, and ge
 
 == Changelog ==
 = 2.0.8 =
-* Security: limit the SMS sent for orders (valid customer number, cap per number; for guest orders a cap per customer IP and a global cap per hour, adjustable with filters)
-* Security: links and HTML typed in the billing name are removed from the SMS and e-mail texts
-* Security: the payment reminder e-mail content is escaped
-* Security: sanitize the follow price and abandoned cart settings, and escape the follow price button text
+* Security: limit the SMS sent for orders (valid customer number, cap per number; for guests and accounts without a completed order a cap per customer IP and a global cap per hour, adjustable with filters)
+* Security: the billing name used in SMS and e-mail texts keeps only name characters (no links, domains or tags), and tags are replaced in a single pass
+* Security: the payment reminder e-mail escapes the text and the order data; the Multibanco table is kept
+* Security: sanitize the follow price and abandoned cart settings, validate colors when printed, and escape the follow price button text
+* Remove a debug value with order data that the e-mail reminder saved in the database
 
 = 2.0.7 =
 * Security: protect the abandoned cart phone popup and the follow price form against abuse (nonce, phone validation, rate limit)
