@@ -138,7 +138,7 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 		$follow_price = json_decode( get_option( 'egoi_sms_follow_price' ), true );
 		$button_text  = ( isset( $follow_price['follow_price_button_name'] ) && '' !== $follow_price['follow_price_button_name'] ) ? $follow_price['follow_price_button_name'] : 'Follow price!';
 
-		echo'<a class="button" id="triggerFollowPrice">' . $button_text . '</a>';
+		echo '<a class="button" id="triggerFollowPrice">' . esc_html( $button_text ) . '</a>';
 
 		$this->print_follow_price_form( $follow_price );
 	}
@@ -208,9 +208,9 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 				margin: 0 auto;
 				right: 0px;
 				z-index: 999999;
-				background: <?php echo ! empty( $follow_price['follow_background_color'] ) ? esc_attr( $follow_price['follow_background_color'] ) : ''; ?>;
+				background: <?php echo ! empty( $follow_price['follow_background_color'] ) ? esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $follow_price['follow_background_color'] ) ) : ''; ?>;
 				padding: 2em;
-				border: 2px solid <?php echo ! empty( $follow_price['follow_background_color'] ) ? esc_attr( $follow_price['follow_background_color'] ) : ''; ?>;
+				border: 2px solid <?php echo ! empty( $follow_price['follow_background_color'] ) ? esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $follow_price['follow_background_color'] ) ) : ''; ?>;
 				border-radius: 5px;
 			}
 			#printFollowPriceForm input[type=text] {
@@ -238,8 +238,8 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 				font-weight: 700;
 				border-radius: 3px;
 				left: auto;
-				color: <?php echo ! empty( $follow_price['follow_button_text_color'] ) ? esc_attr( $follow_price['follow_button_text_color'] ) : ''; ?>;
-				background-color: <?php echo ! empty( $follow_price['follow_button_color'] ) ? esc_attr( $follow_price['follow_button_color'] ) : ''; ?>;
+				color: <?php echo ! empty( $follow_price['follow_button_text_color'] ) ? esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $follow_price['follow_button_text_color'] ) ) : ''; ?>;
+				background-color: <?php echo ! empty( $follow_price['follow_button_color'] ) ? esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $follow_price['follow_button_color'] ) ) : ''; ?>;
 				border: 0;
 				display: inline-block;
 				background-image: none;
@@ -253,11 +253,11 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 				<input type="hidden" name="egoi_action" value="saveFollowPrice" />
 				<input type="hidden" name="action" value="egoi_cellphone_actions" />
 				<input type="hidden" name="productId" value="<?php echo esc_attr( wc_get_product()->get_id() ); ?>" />
-				<p style="color: <?php echo esc_html( $follow_price['follow_text_color'] ); ?>;"><?php echo esc_html( $follow_price['follow_title_pop'] ); ?> </p>
+				<p style="color: <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $follow_price['follow_text_color'] ) ); ?>;"><?php echo esc_html( $follow_price['follow_title_pop'] ); ?> </p>
 				<p>  + <input name="prefixMphone" placeholder="351" style="width: 35px;" value="" /> <input name="mphone" placeholder="917789988" value="<?php echo esc_attr( $this->get_customer_mobile_phone()[1] ?? '' ); ?>" /> </p>
 				<p> <input type="submit" value="OK" /> </p>
 			</form>
-			<div id="followPriceMessage" style="display: none; color: <?php echo esc_html( $follow_price['follow_text_color'] ); ?>;">
+			<div id="followPriceMessage" style="display: none; color: <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $follow_price['follow_text_color'] ) ); ?>;">
 				<span><?php esc_html_e( 'An error has occurred! Please try later.', 'smart-marketing-addon-sms-order' ); ?></span>
 			</div>
 		</div>

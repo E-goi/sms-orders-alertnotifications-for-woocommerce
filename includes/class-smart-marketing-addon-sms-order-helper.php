@@ -606,9 +606,11 @@ Obrigado',
 	 * @param string $order Order.
 	 * @param string $message Message.
 	 * @param mixed  $billet_code Code.
+	 * @param bool   $html        True when the message is sent as HTML (e-mail): the text and every tag value
+	 *                            are escaped, only the Multibanco table keeps its markup.
 	 * @return string
 	 */
-	public function smsonw_get_tags_content( $order, $message, $billet_code = false ) {
+	public function smsonw_get_tags_content( $order, $message, $billet_code = false, $html = false ) {
 		$codes        = $this->smsonw_get_tracking_codes( $order['id'] );
 		$carriers     = $this->smsonw_get_tracking_carriers( true );
 		$carriers_url = $this->smsonw_get_tracking_carriers_urls( true );
@@ -627,7 +629,7 @@ Obrigado',
 			'%ref%'            => $this->smsonw_get_payment_data( $order, 'ref' ),
 			'%ent%'            => $this->smsonw_get_payment_data( $order, 'ent' ),
 			'%shop_name%'      => get_bloginfo( 'name' ),
-			'%billing_name%'   => $order['billing']['first_name'] . ' ' . $order['billing']['last_name'],
+			'%billing_name%'   => $this->smsonw_clean_customer_text( $order['billing']['first_name'] . ' ' . $order['billing']['last_name'] ),
 
 			'%tracking_name%'  => ( isset( $codes[0]['carrier'] ) && isset( $carriers[ $codes[0]['carrier'] ] ) )
 				? $carriers[ $codes[0]['carrier'] ]
@@ -660,19 +662,26 @@ Obrigado',
 			}
 		}
 
-		foreach ( $tags as $tag => $content ) {
-			if ( '%ref%' === $tag && $this->smsonw_get_payment_data( $order, 'ref' ) === false ) {
-				$message = str_replace( 'Ref. %ref%', '', $message );
-				continue;
-			}
-			if ( '%ent%' === $tag && $this->smsonw_get_payment_data( $order, 'ent' ) === false ) {
-				$message = str_replace( 'Ent. %ent%', '', $message );
-				continue;
-			}
-			$message = str_replace( $tag, $content, $message );
+		if ( false === $reference ) {
+			$message = str_replace( 'Ref. %ref%', '', $message );
+			unset( $tags['%ref%'] );
+		}
+		if ( false === $entity ) {
+			$message = str_replace( 'Ent. %ent%', '', $message );
+			unset( $tags['%ent%'] );
 		}
 
-		return $message;
+		if ( $html ) {
+			$message = esc_html( $message );
+			foreach ( $tags as $tag => $content ) {
+				if ( '%mb_table%' !== $tag ) {
+					$tags[ $tag ] = esc_html( (string) $content );
+				}
+			}
+		}
+
+		// One pass: text that comes from a tag value (e.g. a billing name such as "%mb_table%") is never expanded again.
+		return strtr( $message, array_map( 'strval', $tags ) );
 	}
 
 	/**
@@ -703,7 +712,11 @@ Obrigado',
 			$val = 'Valor: ';
 		}
 
-		$img = '<img src="' . $img_src . '" style="width:70%;display:block;margin-left: auto; margin-right: auto; padding:10px 0 10px 0">';
+		$entity    = esc_html( (string) $entity );
+		$reference = esc_html( (string) $reference );
+		$total     = esc_html( (string) $total );
+
+		$img = '<img src="' . esc_url( $img_src ) . '" style="width:70%;display:block;margin-left: auto; margin-right: auto; padding:10px 0 10px 0">';
 
 		$content = '<table style="width:50%;margin-left: auto !important; margin-right: auto !important;" >
         <tbody>
@@ -830,11 +843,14 @@ Obrigado',
 	public function smsonw_send_email( $email, $message, $order ) {
 
 		$subject = '[' . get_bloginfo( 'name' ) . ']:' . __( 'Order', 'smart-marketing-addon-sms-order' ) . ' #' . $order . ' - ' . __( 'Payment reminder', 'smart-marketing-addon-sms-order' );
+		// $message comes from smsonw_get_tags_content( ..., true ): already escaped, except the Multibanco table.
 		$content = str_replace( array( '\n' ), '<br>', $message );
 
 		$title     = get_bloginfo( 'name' );
 		$thumbnail = '';
 		$blog_info = array(
+			'title'       => get_bloginfo( 'name' ),
+			'url'         => home_url( '/' ),
 			'description' => get_bloginfo( 'description' ),
 		);
 
@@ -850,6 +866,233 @@ Obrigado',
 		$result = wp_mail( $email, $subject, '<td><tr>' . $template . '</tr></td>', $headers );
 
 		return $result;
+	}
+
+	/**
+	 * Clean text typed by the customer before it goes into an SMS or e-mail sent by the shop.
+	 *
+	 * Removes HTML, links and domain names, and limits the length, so the shop messages
+	 * cannot carry attacker text such as phishing links.
+	 *
+	 * @param string $text       Customer text (e.g. billing name).
+	 * @param int    $max_length Maximum length.
+	 *
+	 * @return string
+	 */
+	public function smsonw_clean_customer_text( $text, $max_length = 50 ) {
+		$text = wp_strip_all_tags( (string) $text );
+		// Only characters used in names: no ":", "/", "@", "%", "<", ">" left to build a link or a tag.
+		$text = preg_replace( "/[^\\p{L}\\p{M}\\p{N} '.\\-]+/u", ' ', $text );
+		// Then drop anything that still looks like a domain name ("evil.pt", "www.evil.com") or an IPv4 address.
+		$text = preg_replace( '/[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)*\\.[\\p{L}]{2,}/u', ' ', $text );
+		$text = preg_replace( '/\\d{1,3}(?:\\s*\\.\\s*\\d{1,3}){3}/u', ' ', $text );
+		$text = trim( preg_replace( '/\\s+/u', ' ', $text ) );
+
+		return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, $max_length ) : substr( $text, 0, $max_length );
+	}
+
+	/**
+	 * Whether a recipient in the "prefix-number" format is an E.164 compliant number.
+	 *
+	 * @param string $recipient Recipient.
+	 *
+	 * @return bool
+	 */
+	public static function smsonw_is_valid_recipient( $recipient ) {
+		if ( ! is_string( $recipient ) || ! preg_match( '/^([1-9][0-9]{0,3})-([0-9]{4,14})$/', $recipient, $parts ) ) {
+			return false;
+		}
+		$total = strlen( $parts[1] ) + strlen( $parts[2] );
+		return $total >= 7 && $total <= 15;
+	}
+
+	/**
+	 * Send an SMS triggered by an order (status change, payment data, reminder).
+	 *
+	 * Orders can be created by anyone through the checkout, so these SMS are limited:
+	 * - the customer number must be valid, with a cap per number (stops flooding one person);
+	 * - orders placed by guests, or by accounts without any paid order (anyone can register), have a cap
+	 *   per customer IP and a global cap per hour. The order IP comes from forwarding headers and can be
+	 *   forged, so the global cap is what bounds the cost.
+	 *
+	 * @param string       $recipient Recipient ("prefix-number").
+	 * @param string       $message   Message.
+	 * @param string       $type      SMS type.
+	 * @param WC_Order|int $order     Order.
+	 * @param bool         $customer  True for the customer SMS, false for the shop admin SMS.
+	 *
+	 * @return mixed|false Result of smsonw_send_sms, or false when the SMS was not sent.
+	 */
+	public function smsonw_send_order_sms( $recipient, $message, $type, $order, $customer = true ) {
+		if ( ! $order instanceof WC_Order ) {
+			$order = wc_get_order( $order );
+		}
+		if ( ! $order ) {
+			return false;
+		}
+
+		if ( $customer ) {
+			$recipient = self::smsonw_strip_national_zeros( $recipient );
+			if ( ! self::smsonw_is_valid_recipient( $recipient ) ) {
+				return false;
+			}
+		}
+
+		$limits = array();
+
+		if ( $customer ) {
+			$limits[] = array( 'egoi_sms_order_num_' . md5( $recipient ), (int) apply_filters( 'egoi_sms_order_max_per_number', 6, $order ), DAY_IN_SECONDS );
+		}
+
+		if ( ! self::smsonw_is_trusted_customer( $order ) ) {
+			$ip = (string) $order->get_customer_ip_address();
+			if ( '' !== $ip ) {
+				$limits[] = array( 'egoi_sms_order_ip_' . md5( $ip ), (int) apply_filters( 'egoi_sms_order_max_per_ip', 20, $order ), HOUR_IN_SECONDS );
+			}
+			$limits[] = array( 'egoi_sms_order_guest_total', (int) apply_filters( 'egoi_sms_order_max_guest_per_hour', 100, $order ), HOUR_IN_SECONDS );
+		}
+
+		// Check every limit before counting, so a blocked SMS does not use up the other limits.
+		foreach ( $limits as $limit ) {
+			if ( self::smsonw_limit_reached( $limit[0], $limit[1] ) ) {
+				return false;
+			}
+		}
+		foreach ( $limits as $limit ) {
+			self::smsonw_limit_hit( $limit[0], $limit[2] );
+		}
+
+		return $this->smsonw_send_sms( $recipient, $message, $type, $order->get_id() );
+	}
+
+	/**
+	 * Keep a color only if it is a hex color or a plain CSS color name ("red"); anything else gives "".
+	 *
+	 * Used when saving the settings and when printing them inside <style>, so values saved by older versions are covered.
+	 *
+	 * @param mixed $value Color.
+	 *
+	 * @return string
+	 */
+	public static function smsonw_css_color( $value ) {
+		$value = is_scalar( $value ) ? trim( (string) $value ) : '';
+		$hex   = sanitize_hex_color( $value );
+		if ( $hex ) {
+			return $hex;
+		}
+		return preg_match( '/^[a-z]{3,20}$/i', $value ) ? $value : '';
+	}
+
+	/**
+	 * Whether the order belongs to a customer account with at least one completed order.
+	 *
+	 * "Completed" is set by the shop, unlike "paying customer", which WooCommerce sets as soon as an
+	 * order is processing (a cash on delivery order is processing without any payment).
+	 *
+	 * @param WC_Order $order Order.
+	 *
+	 * @return bool
+	 */
+	private static function smsonw_is_trusted_customer( $order ) {
+		static $cache = array();
+
+		$customer_id = (int) $order->get_customer_id();
+		if ( $customer_id <= 0 ) {
+			return false;
+		}
+		if ( ! isset( $cache[ $customer_id ] ) ) {
+			$completed               = wc_get_orders(
+				array(
+					'customer_id' => $customer_id,
+					'status'      => array( 'wc-completed' ),
+					'limit'       => 1,
+					'return'      => 'ids',
+				)
+			);
+			$cache[ $customer_id ] = ! empty( $completed );
+		}
+		return $cache[ $customer_id ];
+	}
+
+	/**
+	 * Remove the leading zeros of the national number ("351-0912..." -> "351-912..."), so the same phone
+	 * written in another way cannot get around the per number cap.
+	 *
+	 * @param string $recipient Recipient ("prefix-number").
+	 *
+	 * @return string
+	 */
+	public static function smsonw_strip_national_zeros( $recipient ) {
+		if ( is_string( $recipient ) && preg_match( '/^([1-9][0-9]{0,3})-0+([0-9]+)$/', $recipient, $parts ) ) {
+			return $parts[1] . '-' . $parts[2];
+		}
+		return $recipient;
+	}
+
+	/**
+	 * Counter with a fixed window: every call counts one hit; returns true when the limit is exceeded.
+	 *
+	 * @param string $key    Transient key.
+	 * @param int    $max    Maximum hits per window.
+	 * @param int    $window Window length in seconds.
+	 *
+	 * @return bool
+	 */
+	private static function smsonw_limit_exceeded( $key, $max, $window ) {
+		if ( self::smsonw_limit_reached( $key, $max ) ) {
+			return true;
+		}
+		self::smsonw_limit_hit( $key, $window );
+		return false;
+	}
+
+	/**
+	 * Whether the counter already reached the limit in the current window.
+	 *
+	 * @param string $key Transient key.
+	 * @param int    $max Maximum hits per window.
+	 *
+	 * @return bool
+	 */
+	private static function smsonw_limit_reached( $key, $max ) {
+		$counter = self::smsonw_limit_get( $key );
+		return $counter['hits'] >= $max;
+	}
+
+	/**
+	 * Count one hit. The window end is fixed at the first hit, so steady traffic cannot keep it open forever.
+	 *
+	 * @param string $key    Transient key.
+	 * @param int    $window Window length in seconds.
+	 */
+	private static function smsonw_limit_hit( $key, $window ) {
+		$counter = self::smsonw_limit_get( $key );
+		if ( 0 === $counter['hits'] ) {
+			$counter['until'] = time() + $window;
+		}
+		$counter['hits']++;
+		set_transient( $key, $counter, max( 1, $counter['until'] - time() ) );
+	}
+
+	/**
+	 * Read a counter; an expired or legacy value counts as empty.
+	 *
+	 * @param string $key Transient key.
+	 *
+	 * @return array{hits:int,until:int}
+	 */
+	private static function smsonw_limit_get( $key ) {
+		$counter = get_transient( $key );
+		if ( ! is_array( $counter ) || ! isset( $counter['hits'], $counter['until'] ) || (int) $counter['until'] <= time() ) {
+			return array(
+				'hits'  => 0,
+				'until' => 0,
+			);
+		}
+		return array(
+			'hits'  => (int) $counter['hits'],
+			'until' => (int) $counter['until'],
+		);
 	}
 
 	/**
@@ -892,16 +1135,9 @@ Obrigado',
 	 */
 	public static function smsonw_public_rate_limit_exceeded( $action, $max, $window ) {
 		// Only REMOTE_ADDR is used: forwarding headers are client controlled.
-		$ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
-		$key = 'egoi_sms_rl_' . md5( $action . '|' . $ip );
+		$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
 
-		$hits = (int) get_transient( $key );
-		if ( $hits >= $max ) {
-			return true;
-		}
-
-		set_transient( $key, $hits + 1, $window );
-		return false;
+		return self::smsonw_limit_exceeded( 'egoi_sms_rl_' . md5( $action . '|' . $ip ), $max, $window );
 	}
 
 	/**
@@ -944,7 +1180,7 @@ Obrigado',
 	 *
 	 * @return array|string
 	 */
-	public function smsonw_admin_follow_price_positions() {
+	public static function smsonw_admin_follow_price_positions() {
 		return array(
 			'woocommerce_before_single_product'         => 'Before Single Product',
 			'woocommerce_before_single_product_summary' => 'Before Single Product Summary',

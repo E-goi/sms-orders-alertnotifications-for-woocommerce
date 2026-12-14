@@ -217,7 +217,8 @@ class Smart_Marketing_Addon_Sms_Order {
 		// Add follow price button to product page.
 		$follow_price = json_decode( get_option( 'egoi_sms_follow_price' ), true );
 		if ( isset( $follow_price['follow_price_enable'] ) && 'on' === $follow_price['follow_price_enable'] ) {
-			if ( isset( $follow_price['follow_price_position'] ) ) {
+			// Only hook into the known product page positions (the stored value is used as a hook name).
+			if ( isset( $follow_price['follow_price_position'] ) && array_key_exists( $follow_price['follow_price_position'], Smart_Marketing_Addon_Sms_Order_Helper::smsonw_admin_follow_price_positions() ) ) {
 				$this->loader->add_action( $follow_price['follow_price_position'], $plugin_public, 'smsonw_follow_price_add_button' );
 			}
 		}

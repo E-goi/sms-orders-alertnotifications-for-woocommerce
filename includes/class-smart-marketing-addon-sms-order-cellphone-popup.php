@@ -58,9 +58,9 @@ class Smart_Marketing_Addon_Sms_Order_Cellphone_Popup {
 				z-index: 999999;
 				top: 39%;
 				left: 39%;
-				background: <?php echo esc_html( $this->abandoned_cart['background_color'] ); ?>;
+				background: <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $this->abandoned_cart['background_color'] ) ); ?>;
 				padding: 2em;
-				border: 2px solid <?php echo esc_html( $this->abandoned_cart['background_color'] ); ?>;
+				border: 2px solid <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $this->abandoned_cart['background_color'] ) ); ?>;
 				border-radius: 5px;
 				filter: drop-shadow(9px 9px 11px grey);
 			}
@@ -90,8 +90,8 @@ class Smart_Marketing_Addon_Sms_Order_Cellphone_Popup {
 				font-weight: 700;
 				border-radius: 3px;
 				left: auto;
-				color: <?php echo esc_html( $this->abandoned_cart['button_text_color'] ); ?>;
-				background-color: <?php echo esc_html( $this->abandoned_cart['button_color'] ); ?>;
+				color: <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $this->abandoned_cart['button_text_color'] ) ); ?>;
+				background-color: <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $this->abandoned_cart['button_color'] ) ); ?>;
 				border: 0;
 				display: inline-block;
 				background-image: none;
@@ -104,8 +104,8 @@ class Smart_Marketing_Addon_Sms_Order_Cellphone_Popup {
 			<form method="POST" action="#">
 				<?php wp_nonce_field( Smart_Marketing_Addon_Sms_Order_Abandoned_Cart::NONCE_ACTION ); ?>
 				<input type="hidden" name="action" value="egoiSaveCellphone" />
-				<p style="color: <?php echo esc_html( $this->abandoned_cart['text_color'] ); ?>;"> <?php echo esc_html( $this->abandoned_cart['title_pop'] ); ?> </p>
-				<p>  <span style="color: <?php echo esc_html( $this->abandoned_cart['text_color'] ); ?>;">+</span> <input type="text" name="prefixEgoiphone" placeholder="351" style="width: 50px;" /> <input type="text" name="egoiPhone" placeholder="917789988" /> </>
+				<p style="color: <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $this->abandoned_cart['text_color'] ) ); ?>;"> <?php echo esc_html( $this->abandoned_cart['title_pop'] ); ?> </p>
+				<p>  <span style="color: <?php echo esc_attr( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $this->abandoned_cart['text_color'] ) ); ?>;">+</span> <input type="text" name="prefixEgoiphone" placeholder="351" style="width: 50px;" /> <input type="text" name="egoiPhone" placeholder="917789988" /> </>
 				<p> <input type="submit" value="<?php echo esc_html( $this->abandoned_cart['button_name'] ); ?>" />  <input type="button" id="egoi_cancel_abandoned_cart_popop" value="<?php echo esc_html( $this->abandoned_cart['button_cancel_name'] ); ?>" /> </p>
 			</form>
 		</div>

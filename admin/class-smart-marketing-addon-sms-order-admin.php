@@ -284,27 +284,53 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 				update_option( 'egoi_tracking_carriers_urls', wp_json_encode( $post ) );
 
 			} elseif ( isset( $form_id ) && $form_id == 'form-sms-follow-price' ) {
-				unset(
-					$post['_wpnonce'],
-					$post['_wp_http_referer'],
-					$post['form_id']
-				);
+				$follow_price = $this->smsonw_sanitize_popup_settings( $post, array( 'follow_price_message' ) );
 
-				update_option( 'egoi_sms_follow_price', wp_json_encode( $post ) );
+				if ( ! isset( $follow_price['follow_price_position'] ) || ! array_key_exists( $follow_price['follow_price_position'], $this->helper->smsonw_admin_follow_price_positions() ) ) {
+					$follow_price['follow_price_position'] = 'woocommerce_single_product_summary';
+				}
+
+				update_option( 'egoi_sms_follow_price', wp_json_encode( $follow_price ) );
 			} elseif ( isset( $form_id ) && $form_id == 'form-sms-order-abandoned-cart' ) {
-				unset(
-					$post['_wpnonce'],
-					$post['_wp_http_referer'],
-					$post['form_id']
-				);
-
-				update_option( 'egoi_sms_abandoned_cart', wp_json_encode( $post ) );
+				update_option( 'egoi_sms_abandoned_cart', wp_json_encode( $this->smsonw_sanitize_popup_settings( $post, array( 'message' ) ) ) );
 			}
 			return true;
 		} catch ( Exception $e ) {
 			$this->helper->smsonw_save_logs( 'process_config_form: ' . $e->getMessage() );
 		}
 
+	}
+
+	/**
+	 * Sanitize the Follow Price / Abandoned Cart settings form.
+	 *
+	 * Colors must be hex colors or color names, textarea fields keep line breaks, every other field is plain text.
+	 *
+	 * @param array    $post            Submitted form.
+	 * @param string[] $textarea_fields Fields that are multi-line messages.
+	 *
+	 * @return array
+	 */
+	private function smsonw_sanitize_popup_settings( $post, $textarea_fields = array() ) {
+		unset( $post['_wpnonce'], $post['_wp_http_referer'], $post['form_id'] );
+
+		$clean = array();
+		foreach ( $post as $key => $value ) {
+			if ( is_array( $value ) ) {
+				continue;
+			}
+			$key   = sanitize_key( $key );
+			$value = wp_unslash( $value );
+
+			if ( substr( $key, -6 ) === '_color' ) {
+				$clean[ $key ] = Smart_Marketing_Addon_Sms_Order_Helper::smsonw_css_color( $value );
+			} elseif ( in_array( $key, $textarea_fields, true ) ) {
+				$clean[ $key ] = sanitize_textarea_field( $value );
+			} else {
+				$clean[ $key ] = sanitize_text_field( $value );
+			}
+		}
+		return $clean;
 	}
 
 	/**
@@ -367,8 +393,8 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 						}
 
 						if ( $send_message ) {
-							$recipient = $this->helper->smsonw_get_valid_recipient( $order->billing_phone, $order->billing_country );
-							$this->helper->smsonw_send_sms( $recipient, $message, $order->get_status(), $order->get_id() );
+							$recipient = $this->helper->smsonw_get_valid_recipient( $order->get_billing_phone(), $order->get_billing_country() );
+							$this->helper->smsonw_send_order_sms( $recipient, $message, $order->get_status(), $order );
 							$count++;
 
 							$wpdb->insert(
@@ -424,9 +450,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 
 					if ( ! $order->is_paid() && ! in_array( $order->get_id(), $order_ids ) &&
 						$recipient_options['egoi_email_reminders'] && array_key_exists( $order->get_payment_method(), $this->helper->payment_map ) ) {
-							set_transient( 'teste_egoi_1', $order->get_data() );
-
-						$message      = $this->helper->smsonw_get_tags_content( $order_data, $text );
+						$message      = $this->helper->smsonw_get_tags_content( $order_data, $text, false, true );
 						$send_message = $message ? true : false;
 
 					} elseif ( ! $order->is_paid() && ! in_array( $order->get_id(), $order_ids ) &&
@@ -434,7 +458,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 
 						$code = $this->smsonw_get_billet_code( $order->get_id() );
 						if ( $code ) {
-							$message      = $this->helper->smsonw_get_tags_content( $order_data, $text, $code );
+							$message      = $this->helper->smsonw_get_tags_content( $order_data, $text, $code, true );
 							$send_message = $message ? true : false;
 						}
 					}
@@ -494,7 +518,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 				$message = $this->helper->smsonw_get_sms_order_message( $type, $order );
 				if ( $message !== false ) {
 					$recipient = $type == 'customer' ? $this->helper->smsonw_get_valid_recipient( $phone, $order['billing']['country'] ) : $phone;
-					$this->helper->smsonw_send_sms( $recipient, $message, $order['status'], $order['id'] );
+					$this->helper->smsonw_send_order_sms( $recipient, $message, $order['status'], $order['id'], 'customer' === $type );
 				}
 			}
 			return true;
@@ -519,6 +543,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 			$sms_notification = 1;
 		}
 
+		$send_message   = false;
 		$lang           = $this->helper->smsonw_get_lang( $order['billing']['country'] );
 		$messages       = json_decode( get_option( 'egoi_sms_order_payment_texts' ), true );
 		$payment_method = $this->helper->smsonw_get_option_payment_method( $order['payment_method'] );
@@ -542,7 +567,7 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 
 		if ( $send_message ) {
 			$recipient = $this->helper->smsonw_get_valid_recipient( $order['billing']['phone'], $order['billing']['country'] );
-			$this->helper->smsonw_send_sms( $recipient, $message, 'order', $order_id );
+			$this->helper->smsonw_send_order_sms( $recipient, $message, 'order', $order_id );
 			$this->sms_sent = true;
 		}
 	}
