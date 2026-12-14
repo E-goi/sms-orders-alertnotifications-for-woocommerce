@@ -5,7 +5,7 @@ Tags: SMS, Orders, WooCommerce, Notifications, Alert, E-goi, Marketing Automatio
 Requires at least: 4.7
 Tested up to: 6.7.2
 Requires PHP: 5.6
-Stable tag: 2.0.7
+Stable tag: 2.0.8
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -138,6 +138,12 @@ Just click on the link available at the info screen, register an account, and ge
 
 
 == Changelog ==
+= 2.0.8 =
+* Security: limit the SMS sent for orders (valid customer number, cap per number; for guest orders a cap per customer IP and a global cap per hour, adjustable with filters)
+* Security: links and HTML typed in the billing name are removed from the SMS and e-mail texts
+* Security: the payment reminder e-mail content is escaped
+* Security: sanitize the follow price and abandoned cart settings, and escape the follow price button text
+
 = 2.0.7 =
 * Security: protect the abandoned cart phone popup and the follow price form against abuse (nonce, phone validation, rate limit)
 * Security: abandoned cart recovery links use a single use server generated token and restore the saved cart
