@@ -6,7 +6,17 @@
 class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 
 	const SESSION_TAG_UID             = 'egoi_tracking_uid';
+	const SESSION_TAG_RECOVER         = 'sid_eg';
 	const EGOI_ABANDONED_CART_STANDBY = 'standby';
+	const EGOI_ABANDONED_CART_SEND    = 'send';
+	const EGOI_ABANDONED_CART_CLICKED = 'clicked';
+	// The "woocommerce" prefix makes WooCommerce bind guest nonces to the customer session.
+	const NONCE_ACTION                = 'woocommerce-egoi-public-modal-cellphone';
+	const CART_TRANSIENT_PREFIX       = 'egoi_sms_ac_cart_';
+
+	// Public cellphone submissions allowed per client IP per hour.
+	const RATE_LIMIT_MAX    = 5;
+	const RATE_LIMIT_WINDOW = HOUR_IN_SECONDS;
 
 	protected $helper;
 
@@ -14,18 +24,18 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 	 * @return false
 	 */
 	public function start() {
-		if ( WC()->cart->is_empty() ) {
-			return false; }
+		if ( ! function_exists( 'WC' ) || empty( WC()->cart ) || empty( WC()->session ) || WC()->cart->is_empty() ) {
+			return false;
+		}
 		$abandoned_cart_obj = json_decode( get_option( 'egoi_sms_abandoned_cart' ), true );
 
 		if ( ! empty( $abandoned_cart_obj['enable'] ) && $abandoned_cart_obj['enable'] == 'on' ) {
 			$this->helper = new Smart_Marketing_Addon_Sms_Order_Helper();
-			// $url = self::getCartUrl($this->getCartSession());//url recuperação carrinho
 
 			$wooSessionKey = $this->getCartSession();
 
-			if ( ( ! empty( $_POST['action'] ) && 'egoiSaveCellphone' == sanitize_text_field( wp_unslash( $_POST['action'] ) ) ) && ! empty( $_POST['prefixEgoiphone'] ) && ! empty( $_POST['egoiPhone'] ) && ! empty( $wooSessionKey ) ) {
-				$_SESSION[ self::SESSION_TAG_UID ] = (int) sanitize_key( wp_unslash( $_POST['prefixEgoiphone'] ) ) . '-' . (int) str_replace( ' ', '', sanitize_key( wp_unslash( $_POST['egoiPhone'] ) ) );
+			if ( ! empty( $wooSessionKey ) && ! empty( $_POST['action'] ) && 'egoiSaveCellphone' === sanitize_text_field( wp_unslash( $_POST['action'] ) ) ) {
+				$this->saveCellphoneFromPopup();
 			}
 
 			$cellPhone = $this->isKnowNumber();
@@ -48,12 +58,49 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 	}
 
 	/**
+	 * Validates the popup submission (nonce, rate limit, E.164) and stores the phone in the WooCommerce session.
+	 *
+	 * @return bool
+	 */
+	private function saveCellphoneFromPopup() {
+		$nonce = isset( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '';
+		if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, self::NONCE_ACTION ) ) {
+			return false;
+		}
+
+		if ( empty( $_POST['prefixEgoiphone'] ) || empty( $_POST['egoiPhone'] ) ) {
+			return false;
+		}
+
+		if ( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_public_rate_limit_exceeded( 'abandoned_cart_cellphone', self::RATE_LIMIT_MAX, self::RATE_LIMIT_WINDOW ) ) {
+			return false;
+		}
+
+		$cellphone = Smart_Marketing_Addon_Sms_Order_Helper::smsonw_normalize_public_phone(
+			sanitize_text_field( wp_unslash( $_POST['prefixEgoiphone'] ) ),
+			sanitize_text_field( wp_unslash( $_POST['egoiPhone'] ) )
+		);
+
+		if ( empty( $cellphone ) ) {
+			return false;
+		}
+
+		WC()->session->set( self::SESSION_TAG_UID, $cellphone );
+		return true;
+	}
+
+	/**
 	 * @param int $order_id
 	 *
 	 * @return false
 	 */
 	public function convertCart( $order_id = 0 ) {
-		if ( empty( $_SESSION['sid_eg'] ) ) {// didnt came from sms url
+		if ( ! function_exists( 'WC' ) || empty( WC()->session ) ) {
+			return false;
+		}
+
+		$token = self::sanitizeToken( WC()->session->get( self::SESSION_TAG_RECOVER ) );
+		if ( empty( $token ) ) {// didnt came from sms url
 			return false;
 		}
 
@@ -65,40 +112,129 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 					'status'   => 'sold',
 					'order_id' => $order_id,
 				),
-				array( 'php_session_key' => sanitize_key( $_SESSION['sid_eg'] ) )
+				array( 'php_session_key' => $token )
 			);
-			unset( $_SESSION['sid_eg'] );
+			WC()->session->set( self::SESSION_TAG_RECOVER, null );
 		} catch ( Exception $e ) {
 			// do nothing
 		}
 	}
 
-
 	/**
-	 * @param $wc_session
-	 * @return string
+	 * Restores the cart from an SMS recovery link.
+	 *
+	 * The sid_eg token must match a stored record whose SMS was sent, and it can be used once.
+	 * The cart content is loaded from server side data, never from the query string.
+	 *
+	 * @return bool
 	 */
-	public static function getCartUrl( $wc_session ) {
-		$cartArray = self::getCartBySessionId( $wc_session );
-		return wc_get_checkout_url() . self::cartArrayToUrlParam( $cartArray, $wc_session );
-	}
-
-	/**
-	 * @param $cartArray
-	 * @param $wc_session
-	 * @return string
-	 */
-	public static function cartArrayToUrlParam( $cartArray, $wc_session ) {
-		global $wpdb;
-
-		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT php_session_key FROM ' . $wpdb->prefix . "egoi_sms_abandoned_carts WHERE woo_session_key = %s AND status = 'waiting'", array( $wc_session ) ) );
-
-		$output = '?create-cart=';
-		foreach ( $cartArray as $product_id => $quantity ) {
-			$output .= "$product_id:$quantity,";
+	public static function recoverCartFromLink() {
+		if ( empty( $_GET['sid_eg'] ) || ! function_exists( 'WC' ) || empty( WC()->cart ) || empty( WC()->session ) ) {
+			return false;
 		}
-		return $output . ( ! empty( $result ) ) ? '&sid_eg=' . $result : '';
+
+		$token = self::sanitizeToken( wp_unslash( $_GET['sid_eg'] ) );
+		if ( empty( $token ) ) {
+			return false;
+		}
+
+		global $wpdb;
+		$table = $wpdb->prefix . 'egoi_sms_abandoned_carts';
+
+		$record = $wpdb->get_row( $wpdb->prepare( "SELECT id, woo_session_key FROM {$table} WHERE php_session_key = %s AND status = %s LIMIT 1", array( $token, self::EGOI_ABANDONED_CART_SEND ) ), ARRAY_A );
+		if ( empty( $record ) ) {
+			return false;
+		}
+
+		// Single use: only the request that moves the record out of "send" restores the cart.
+		$updated = $wpdb->update(
+			$table,
+			array( 'status' => self::EGOI_ABANDONED_CART_CLICKED ),
+			array(
+				'id'     => $record['id'],
+				'status' => self::EGOI_ABANDONED_CART_SEND,
+			)
+		);
+		if ( empty( $updated ) ) {
+			return false;
+		}
+
+		$items = get_transient( self::CART_TRANSIENT_PREFIX . $token );
+		delete_transient( self::CART_TRANSIENT_PREFIX . $token );
+		if ( empty( $items ) || ! is_array( $items ) ) {
+			// Links sent before the cart snapshot existed: fall back to the stored WooCommerce session.
+			$items = self::getCartBySessionId( $record['woo_session_key'] );
+		}
+		if ( empty( $items ) ) {
+			return false;
+		}
+
+		WC()->session->set( self::SESSION_TAG_RECOVER, $token );
+
+		// The customer is back: drop any other pending reminder of this session.
+		$customer_id = WC()->session->get_customer_id();
+		if ( ! empty( $customer_id ) ) {
+			$wpdb->delete(
+				$table,
+				array(
+					'woo_session_key' => (string) $customer_id,
+					'status'          => self::EGOI_ABANDONED_CART_STANDBY,
+				)
+			);
+		}
+
+		add_filter( 'wc_add_to_cart_message_html', '__return_false' );
+		WC()->cart->empty_cart();
+		foreach ( $items as $product_id => $quantity ) {
+			$product_id = absint( $product_id );
+			$quantity   = max( 1, absint( $quantity ) );
+			if ( ! $product_id || ! wc_get_product( $product_id ) ) {
+				continue;
+			}
+			WC()->cart->add_to_cart( $product_id, $quantity );
+		}
+
+		return true;
 	}
+
+	/**
+	 * Stores a server side snapshot of the cart for a recovery token.
+	 *
+	 * @param string $token Recovery token.
+	 * @param array  $items product_id => quantity.
+	 */
+	public static function storeCartSnapshot( $token, $items ) {
+		$token = self::sanitizeToken( $token );
+		if ( empty( $token ) || empty( $items ) || ! is_array( $items ) ) {
+			return;
+		}
+		set_transient( self::CART_TRANSIENT_PREFIX . $token, $items, 7 * DAY_IN_SECONDS );
+	}
+
+	/**
+	 * Keeps only the characters a recovery token can have.
+	 *
+	 * @param mixed $token Token.
+	 * @return string
+	 */
+	public static function sanitizeToken( $token ) {
+		if ( ! is_string( $token ) ) {
+			return '';
+		}
+		// "-" and "_" are kept so links sent before 2.0.7 (PHP session ids) still match.
+		return substr( preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $token ) ), 0, 64 );
+	}
+
+	/**
+	 * Whether the token was generated server side by this plugin (32 hex chars).
+	 *
+	 * @param string $token Token.
+	 * @return bool
+	 */
+	public static function isServerToken( $token ) {
+		return is_string( $token ) && 1 === preg_match( '/^[a-f0-9]{32}$/', $token );
+	}
+
 
 	/**
 	 * @return bool|string
@@ -107,11 +243,11 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 		$cellphone = $this->getCellphoneLogged();
 		// not logged
 		if ( $cellphone === false ) {
-
-			if ( empty( $_SESSION[ self::SESSION_TAG_UID ] ) ) {
+			$cellphone = WC()->session->get( self::SESSION_TAG_UID );
+			if ( empty( $cellphone ) || ! is_string( $cellphone ) ) {
 				return false;
 			}
-			$cellphone = sanitize_text_field( $_SESSION[ self::SESSION_TAG_UID ] );
+			$cellphone = sanitize_text_field( $cellphone );
 		} elseif ( $cellphone === '' ) {// logged but no phone
 			return false;
 		}
@@ -119,28 +255,25 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 	}
 
 	/**
-	 * @return @return string[]|false
+	 * WooCommerce session key resolved server side (never read from raw cookies).
+	 *
+	 * @return string|false
 	 */
 	private function getCartSession() {
-		$separator = '%7C%7C';
-		$needle    = 'wp_woocommerce_session_';
-		if ( ! is_array( $_COOKIE ) ) {
-			return false;}
-
-		foreach ( $_COOKIE as $key => $value ) {
-			if ( strpos( $key, 'woocommerce_session_' ) !== false && !empty($value) ) {
-				return explode( '||', sanitize_key( $value ) )[0];
-			}
+		if ( ! WC()->session->has_session() ) {
+			return false;
 		}
 
-		return array();
+		$customer_id = WC()->session->get_customer_id();
+
+		return ! empty( $customer_id ) ? (string) $customer_id : false;
 	}
 
 	/**
 	 * @param $wc_session
 	 * @return array|false
 	 */
-	private static function getCartBySessionId( $wc_session ) {
+	public static function getCartBySessionId( $wc_session ) {
 
 		global $wpdb;
 
@@ -148,7 +281,14 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 		if ( empty( $result ) ) {
 			return false;
 		}
-		$cart = unserialize( unserialize( $result )['cart'] );
+		$session = maybe_unserialize( $result );
+		if ( ! is_array( $session ) || empty( $session['cart'] ) ) {
+			return false;
+		}
+		$cart = maybe_unserialize( $session['cart'] );
+		if ( ! is_array( $cart ) ) {
+			return false;
+		}
 
 		$output = array();
 		foreach ( $cart as $item ) {
@@ -171,16 +311,16 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 	private function manageEgoiAbandonedCart( $wooSessionKey, $cellPhone ) {
 		global $wpdb;
 
-		$phpSessionKey = ! empty( $_COOKIE['PHPSESSID'] ) ? sanitize_key( $_COOKIE['PHPSESSID'] ) : null;
-
-		if ( ! empty( $_SESSION['sid_eg'] ) ) {// came from sms url so is recovering the cart
+		if ( ! empty( WC()->session->get( self::SESSION_TAG_RECOVER ) ) ) {// came from sms url so is recovering the cart
 			return false;
 		}
 
-		if ( empty( $wooSessionKey ) || empty( $cellPhone ) || empty( $phpSessionKey ) ) {
+		if ( empty( $wooSessionKey ) || empty( $cellPhone ) ) {
 			return false;
 		}
 
+		// Server generated, unguessable recovery token sent in the SMS link (sid_eg).
+		$token = bin2hex( random_bytes( 16 ) );
 		$table = $wpdb->prefix . 'egoi_sms_abandoned_carts';
 
 		$wpdb->delete(
@@ -191,11 +331,12 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 			)
 		);
 
+		// One pending reminder per phone number.
 		$wpdb->delete(
 			$table,
 			array(
-				'php_session_key' => $phpSessionKey,
-				'status'          => self::EGOI_ABANDONED_CART_STANDBY,
+				'cellphone' => $cellPhone,
+				'status'    => self::EGOI_ABANDONED_CART_STANDBY,
 			)
 		);
 
@@ -204,7 +345,7 @@ class Smart_Marketing_Addon_Sms_Order_Abandoned_Cart {
 			array(
 				'time'            => current_time( 'mysql' ),
 				'woo_session_key' => $wooSessionKey,
-				'php_session_key' => $phpSessionKey,
+				'php_session_key' => $token,
 				'cellphone'       => $cellPhone,
 				'status'          => self::EGOI_ABANDONED_CART_STANDBY,
 			)

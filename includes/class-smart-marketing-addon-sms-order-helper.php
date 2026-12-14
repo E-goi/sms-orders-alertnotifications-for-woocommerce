@@ -853,6 +853,58 @@ Obrigado',
 	}
 
 	/**
+	 * Validate a public phone input and normalize it to the "prefix-number" format.
+	 *
+	 * The full number must be E.164 compliant: a 1 to 4 digit country code that does not
+	 * start with 0, and at most 15 digits in total.
+	 *
+	 * @param string $prefix Country calling code.
+	 * @param string $number Subscriber number.
+	 *
+	 * @return string|false Normalized "prefix-number" or false when invalid.
+	 */
+	public static function smsonw_normalize_public_phone( $prefix, $number ) {
+		$prefix = preg_replace( '/[\s+]/', '', (string) $prefix );
+		$number = preg_replace( '/[\s\-().]/', '', (string) $number );
+
+		if ( ! preg_match( '/^[1-9][0-9]{0,3}$/', $prefix ) || ! preg_match( '/^[0-9]{4,14}$/', $number ) ) {
+			return false;
+		}
+
+		$total = strlen( $prefix ) + strlen( $number );
+		if ( $total < 7 || $total > 15 ) {
+			return false;
+		}
+
+		return $prefix . '-' . $number;
+	}
+
+	/**
+	 * Per client IP rate limit for public (unauthenticated) actions.
+	 *
+	 * Every call counts one hit. Returns true when the limit for the current window is exceeded.
+	 *
+	 * @param string $action Action name.
+	 * @param int    $max    Maximum hits allowed per window.
+	 * @param int    $window Window length in seconds.
+	 *
+	 * @return bool
+	 */
+	public static function smsonw_public_rate_limit_exceeded( $action, $max, $window ) {
+		// Only REMOTE_ADDR is used: forwarding headers are client controlled.
+		$ip  = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+		$key = 'egoi_sms_rl_' . md5( $action . '|' . $ip );
+
+		$hits = (int) get_transient( $key );
+		if ( $hits >= $max ) {
+			return true;
+		}
+
+		set_transient( $key, $hits + 1, $window );
+		return false;
+	}
+
+	/**
 	 * Save logs in /logs/smart-marketing-addon-sms-order.log
 	 *
 	 * @param string $log Logs.

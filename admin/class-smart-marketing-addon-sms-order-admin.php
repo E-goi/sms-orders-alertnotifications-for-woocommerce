@@ -871,7 +871,8 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 		if ( isset( $data['link'] ) ) {
 			global $wpdb;
 
-			$code = uniqid();
+			// Unguessable code for the public billet link (column is VARCHAR(16): 8 random bytes = 16 hex).
+			$code = bin2hex( random_bytes( 8 ) );
 
 			$wpdb->insert(
 				"{$wpdb->prefix}egoi_sms_order_billets",
@@ -963,18 +964,22 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 							break;
 						}
 
-						$cartUrl = self::getCartUrl( $cart['woo_session_key'] );
+						$cartUrl = self::getCartUrl( $cart['woo_session_key'], $cart['php_session_key'] );
 
 						if ( empty( $cartUrl ) ) {
 							$wpdb->update( $table_name, array( 'status' => 'cart_not_found' ), array( 'id' => $cart['id'] ) );
+							continue;
 						}
 
-						$cartUrl = $this->helper->shortener( $cartUrl, 'wp egoi cart recover' );
+						$shortUrl = json_decode( $this->helper->shortener( $cartUrl, 'wp egoi cart recover' ), true );
+						if ( ! empty( $shortUrl['fullLink'] ) ) {
+							$cartUrl = $shortUrl['fullLink'];
+						}
 						$message = null;
 
 						if ( ! empty( $abandoned_cart_obj['message'] ) ) {
 
-							$message = str_replace( array( '%shop_name%', '%link%' ), array( get_bloginfo( 'name' ), $cartUrl['fullLink'] ), $abandoned_cart_obj['message'] );
+							$message = str_replace( array( '%shop_name%', '%link%' ), array( get_bloginfo( 'name' ), $cartUrl ), $abandoned_cart_obj['message'] );
 
 							if ( ! empty( $message ) ) {
 
@@ -1001,15 +1006,39 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 	 * @param $new
 	 */
 	function update_the_product_price( $new ) {
-		$product = wc_get_product( $new->id );
-		if ( $new->regular_price != $product->regular_price
-		|| $new->price != $product->price
-		|| $new->sale_price != $product->sale_price ) {
-			foreach ( $this->getAllMobilesToNotify( $new->id ) as $notify ) {
-				$follow_price = json_decode( get_option( 'egoi_sms_follow_price' ), true );
-				if ( isset( $follow_price['follow_price_message'] ) && $follow_price['follow_price_message'] != '' ) {
-					$response = $this->helper->smsonw_send_sms( $notify['mobile'], $this->prepareMessage( $follow_price['follow_price_message'], $new->id, $product->name ), 'test', 0 );
-				}
+		$follow_price = json_decode( get_option( 'egoi_sms_follow_price' ), true );
+		if ( empty( $follow_price['follow_price_enable'] ) || 'on' !== $follow_price['follow_price_enable'] ) {
+			return;
+		}
+		if ( empty( $follow_price['follow_price_message'] ) || '' === trim( $follow_price['follow_price_message'] ) ) {
+			return;
+		}
+
+		$product_id = is_object( $new ) && method_exists( $new, 'get_id' ) ? (int) $new->get_id() : 0;
+		if ( $product_id <= 0 ) {
+			return;
+		}
+
+		$product = wc_get_product( $product_id );
+		if ( ! $product ) {
+			return;
+		}
+
+		if ( $new->get_regular_price() != $product->get_regular_price()
+		|| $new->get_price() != $product->get_price()
+		|| $new->get_sale_price() != $product->get_sale_price() ) {
+			$mobiles = $this->getAllMobilesToNotify( $product_id );
+			if ( empty( $mobiles ) ) {
+				return;
+			}
+
+			// Clear the subscriptions first so a repeated save cannot send the same notification again.
+			global $wpdb;
+			$wpdb->delete( "{$wpdb->prefix}egoi_sms_follow_price", array( 'product_id' => $product_id ), array( '%d' ) );
+
+			$message = $this->prepareMessage( $follow_price['follow_price_message'], $product_id, $product->get_name() );
+			foreach ( $mobiles as $notify ) {
+				$this->helper->smsonw_send_sms( $notify['mobile'], $message, 'test', 0 );
 			}
 		}
 	}
@@ -1034,74 +1063,30 @@ class Smart_Marketing_Addon_Sms_Order_Admin {
 	}
 
 	/**
-	 * @param $wc_session
-	 * @return string
+	 * Builds the recovery link for an abandoned cart and stores a server side snapshot of its content.
+	 *
+	 * The link only carries the server generated token (sid_eg); the cart is rebuilt from the snapshot.
+	 *
+	 * @param string $wc_session WooCommerce session key.
+	 * @param string $token      Recovery token stored for the abandoned cart.
+	 * @return string|false
 	 */
-	public static function getCartUrl( $wc_session ) {
-		$cartArray = self::getCartBySessionId( $wc_session );
+	public static function getCartUrl( $wc_session, $token ) {
+		require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-smart-marketing-addon-sms-order-abandonned-cart.php';
+
+		// Records queued before 2.0.7 used a client controlled cookie as token: never send them.
+		if ( ! Smart_Marketing_Addon_Sms_Order_Abandoned_Cart::isServerToken( $token ) ) {
+			return false;
+		}
+
+		$cartArray = Smart_Marketing_Addon_Sms_Order_Abandoned_Cart::getCartBySessionId( $wc_session );
 		if ( empty( $cartArray ) ) {
 			return false;
 		}
 
-		$url = self::cartArrayToUrlParam( $cartArray, $wc_session );
+		Smart_Marketing_Addon_Sms_Order_Abandoned_Cart::storeCartSnapshot( $token, $cartArray );
 
-		if ( empty( $url ) ) {
-			return false;
-		}
-
-		return wc_get_checkout_url() . $url;
-	}
-
-	/**
-	 * @param $wc_session
-	 * @return array|false
-	 */
-	private static function getCartBySessionId( $wc_session ) {
-
-		global $wpdb;
-
-		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT session_value FROM ' . $wpdb->prefix . 'woocommerce_sessions WHERE session_key = %s', array( $wc_session ) ) );
-
-		if ( empty( $result ) ) {
-			return false;
-		}
-		$cart = unserialize( unserialize( $result )['cart'] );
-
-		$output = array();
-		foreach ( $cart as $item ) {
-			if ( ! empty( $item['variation_id'] ) ) {
-				$output[ $item['variation_id'] ] = $item['quantity'];
-				continue;
-			}
-			$output[ $item['product_id'] ] = $item['quantity'];
-		}
-
-		return $output;
-	}
-
-	/**
-	 * @param $cartArray
-	 * @param $wc_session
-	 * @return string
-	 */
-	public static function cartArrayToUrlParam( $cartArray, $wc_session ) {
-		global $wpdb;
-
-		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT php_session_key FROM ' . $wpdb->prefix . "egoi_sms_abandoned_carts WHERE woo_session_key = %s AND status = 'standby'", array( $wc_session ) ) );
-
-		if ( ! empty( $result ) ) {
-			$output = '?sid_eg=' . $result . '&create-cart=';
-		} else {
-			return false;
-		}
-
-		foreach ( $cartArray as $product_id => $quantity ) {
-			$output .= "$product_id:$quantity,";
-		}
-
-		$output = rtrim( $output, ',' );
-
-		return $output;
+		return add_query_arg( 'sid_eg', $token, wc_get_checkout_url() );
 	}
 
     /**

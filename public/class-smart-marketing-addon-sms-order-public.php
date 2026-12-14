@@ -22,6 +22,11 @@
 class Smart_Marketing_Addon_Sms_Order_Public {
 
 	/**
+	 * Follow price subscriptions allowed per client IP per hour.
+	 */
+	const FOLLOW_PRICE_RATE_LIMIT_MAX = 5;
+
+	/**
 	 * The ID of this plugin.
 	 *
 	 * @since    1.0.0
@@ -146,8 +151,16 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 	private function process_request( $post ) {
 
 		if ( isset( $post['egoi_action'] ) && 'saveFollowPrice' === $post['egoi_action'] ) {
+			// Feature must be enabled by the merchant.
+			$follow_price = json_decode( get_option( 'egoi_sms_follow_price' ), true );
+			if ( empty( $follow_price['follow_price_enable'] ) || 'on' !== $follow_price['follow_price_enable'] ) {
+				wp_send_json_error( 'Follow price is not available', 403 );
+			}
+
 			// Validate ProductId.
-			if ( ! isset( $post['productId'] ) || $post['productId'] <= 0 ) {
+			$product_id = isset( $post['productId'] ) ? absint( $post['productId'] ) : 0;
+			$product    = $product_id > 0 ? wc_get_product( $product_id ) : false;
+			if ( ! $product || 'publish' !== $product->get_status() ) {
 				wp_send_json_error( 'Product not found!' );
 			}
 
@@ -161,7 +174,19 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 				wp_send_json_error( 'Must enter your mobile phone country code' );
 			}
 
-			$this->save_follow_price( $post['productId'], $post['prefixMphone'] . '-' . $post['mphone'] );
+			$mobile = Smart_Marketing_Addon_Sms_Order_Helper::smsonw_normalize_public_phone(
+				sanitize_text_field( wp_unslash( $post['prefixMphone'] ) ),
+				sanitize_text_field( wp_unslash( $post['mphone'] ) )
+			);
+			if ( empty( $mobile ) ) {
+				wp_send_json_error( 'Invalid mobile phone' );
+			}
+
+			if ( Smart_Marketing_Addon_Sms_Order_Helper::smsonw_public_rate_limit_exceeded( 'follow_price', self::FOLLOW_PRICE_RATE_LIMIT_MAX, HOUR_IN_SECONDS ) ) {
+				wp_send_json_error( 'Too many requests, please try later', 429 );
+			}
+
+			$this->save_follow_price( $product_id, $mobile );
 			wp_send_json_success( 'Save with success!' );
 		}
 	}
@@ -229,7 +254,7 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 				<input type="hidden" name="action" value="egoi_cellphone_actions" />
 				<input type="hidden" name="productId" value="<?php echo esc_attr( wc_get_product()->get_id() ); ?>" />
 				<p style="color: <?php echo esc_html( $follow_price['follow_text_color'] ); ?>;"><?php echo esc_html( $follow_price['follow_title_pop'] ); ?> </p>
-				<p>  + <input name="prefixMphone" placeholder="351" style="width: 35px;" value="" /> <input name="mphone" placeholder="917789988" value="<?php echo esc_attr( $this->get_customer_mobile_phone()[1] ); ?>" /> </p>
+				<p>  + <input name="prefixMphone" placeholder="351" style="width: 35px;" value="" /> <input name="mphone" placeholder="917789988" value="<?php echo esc_attr( $this->get_customer_mobile_phone()[1] ?? '' ); ?>" /> </p>
 				<p> <input type="submit" value="OK" /> </p>
 			</form>
 			<div id="followPriceMessage" style="display: none; color: <?php echo esc_html( $follow_price['follow_text_color'] ); ?>;">
@@ -266,13 +291,21 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 							url: egoi_public_object.ajax_url,
 							type: "POST",
 							data:data,
-							success: function(data){
+							success: function(response){
+								if ( response && response.success === false ) {
+									$(messageRef.find("span")[0]).text(response.data);
+									messageRef.show(anim);
+									return;
+								}
+								messageRef.hide();
 								tooglePopFollowPrice();
 							},
-							error: function() {
+							error: function(xhr) {
 								var messageHolder = $(messageRef.find("span")[0]);
-								messageHolder.text(response.data)
-								messageRef.show(anim)
+								if ( xhr.responseJSON && xhr.responseJSON.data ) {
+									messageHolder.text(xhr.responseJSON.data);
+								}
+								messageRef.show(anim);
 								return;
 							}
 						});
@@ -351,18 +384,22 @@ class Smart_Marketing_Addon_Sms_Order_Public {
 	/**
 	 * Abandoned cart clear
 	 *
-	 * @param string $order_id order identification.
+	 * Runs when the order is placed, from the classic checkout (order id) or the block checkout
+	 * through the Store API (order object).
+	 *
+	 * @param int|WC_Order $order order identification or order object.
 	 */
-	public function smsonw_notification_abandoned_cart_clear( $order_id ) {
-		
-		if ( is_admin() ) {
+	public function smsonw_notification_abandoned_cart_clear( $order ) {
+
+		if ( is_admin() && ! wp_doing_ajax() ) {
 			return false;
 		}
 
-		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+		$order_id = is_object( $order ) && method_exists( $order, 'get_id' ) ? (int) $order->get_id() : absint( $order );
+		if ( $order_id <= 0 ) {
 			return false;
 		}
-		
+
 		require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-smart-marketing-addon-sms-order-abandonned-cart.php';
 		$abandoned_service = new Smart_Marketing_Addon_Sms_Order_Abandoned_Cart();
 		$abandoned_service->convertCart( $order_id );

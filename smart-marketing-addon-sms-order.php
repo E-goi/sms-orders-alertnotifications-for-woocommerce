@@ -15,7 +15,7 @@
  * Plugin Name:       E-goi SMS Orders Alert/Notifications
  * Plugin URI:        https://wordpress.org/plugins/sms-orders-alertnotifications-for-woocommerce/
  * Description:       Send SMS notifications to your buyers and admins for each change to the order status in your WooCommerce store. Increase your conversions and better communicate with your customers.
- * Version:           2.0.6
+ * Version:           2.0.7
  * Author:            E-goi
  * Author URI:        https://www.e-goi.com
  * License:           GPL-2.0+
@@ -97,7 +97,7 @@ function smsonw_child_plugin_notice() {
  * Start at version 1.0.0 and use SemVer - https://semver.org
  * Rename this for your plugin and update it as you release new versions.
  */
-define( 'EGOI_SMART_MARKETING_SMS_WOOCOMMERCE', '2.0.6' );
+define( 'EGOI_SMART_MARKETING_SMS_WOOCOMMERCE', '2.0.7' );
 
 /**
  * The code that runs during plugin activation.
@@ -143,17 +143,10 @@ function run_smart_marketing_addon_sms_order() {
 }
 
 /**
- * Begins plugin action.
+ * Restore an abandoned cart from an SMS recovery link.
  *
- * @param function $action action function.
- */
-function egoi_woo_run_smart_marketing_addon_sms_order_action( $action ) {
-	$plugin = new Smart_Marketing_Addon_Sms_Order_Public();
-	$plugin->$action();
-}
-
-/**
- * Add multiple produtcts to cart.
+ * The cart is only restored for a valid, single use sid_eg token stored server side;
+ * any create-cart parameter in the query string is ignored.
  *
  * @param false $url url.
  *
@@ -161,51 +154,16 @@ function egoi_woo_run_smart_marketing_addon_sms_order_action( $action ) {
  */
 function egoi_add_multiple_products_to_cart( $url = false ) {
 
-	if ( ! class_exists( 'WC_Form_Handler' ) || empty( $_REQUEST['create-cart'] ) || false === strpos( sanitize_text_field( wp_unslash( $_REQUEST['create-cart'] ) ), ',' ) ) {
-		return false;
-	}
-	add_filter( 'wc_add_to_cart_message_html', '__return_false' );
-	$product_ids = explode( ',', sanitize_text_field( wp_unslash( $_REQUEST['create-cart'] ) ) );
-
-	if ( ! empty( $_REQUEST['sid_eg'] ) ) {
-		global $wpdb;
-		$_SESSION['sid_eg'] = sanitize_text_field( wp_unslash( $_REQUEST['sid_eg'] ) );
-		$wpdb->update( $wpdb->prefix . 'egoi_sms_abandoned_carts', array( 'status' => 'clicked' ), array( 'php_session_key' => esc_attr( $_SESSION['sid_eg'] ) ) );
-	} else {
+	if ( ! class_exists( 'WC_Form_Handler' ) || empty( $_GET['sid_eg'] ) ) {
 		return false;
 	}
 
-	WC()->cart->empty_cart();
-	foreach ( $product_ids as $id_and_quantity ) {
+	require_once plugin_dir_path( __FILE__ ) . 'includes/class-smart-marketing-addon-sms-order-abandonned-cart.php';
 
-		$id_and_quantity = explode( ':', $id_and_quantity );
-
-		$product_id = $id_and_quantity[0];
-		$quantity   = ! empty( $id_and_quantity[1] ) ? absint( $id_and_quantity[1] ) : 1;
-
-		$adding_to_cart = wc_get_product( $product_id );
-		if ( ! $adding_to_cart ) {
-			continue;
-		}
-
-		WC()->cart->add_to_cart( $product_id, $quantity );
-
-	}
-
-	return true;
+	return Smart_Marketing_Addon_Sms_Order_Abandoned_Cart::recoverCartFromLink();
 }
 
 add_action( 'wp_loaded', 'egoi_add_multiple_products_to_cart', 15 );
-add_action( 'wp_ajax_process_cellphone', 'egoi_woo_process_cellphone' );
-add_action( 'wp_ajax_nopriv_process_cellphone', 'egoi_woo_process_cellphone' );
-
-/**
- * Process cellphone
- */
-function egoi_woo_process_cellphone() {
-	egoi_woo_run_smart_marketing_addon_sms_order_action( __FUNCTION__ );
-}
-
 /**
  * Add new interval to WordPress cron schedules
  *
