@@ -144,6 +144,7 @@ Just click on the link available at the info screen, register an account, and ge
 * Follow price notifications are only sent when the feature is enabled, and once per price change
 * Abandoned carts recovered by SMS are now marked as sold in the classic and block checkout
 * Fix the link in the abandoned cart SMS
+* Security: random code for the billet payment link; remove an unused AJAX action that returned an error
 
 = 2.0.6 =
 * Send SMS through the E-goi Slingshot API (previous endpoint was discontinued)
