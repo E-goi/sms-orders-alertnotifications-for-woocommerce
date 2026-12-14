@@ -153,7 +153,10 @@ function egoi_woo_run_smart_marketing_addon_sms_order_action( $action ) {
 }
 
 /**
- * Add multiple produtcts to cart.
+ * Restore an abandoned cart from an SMS recovery link.
+ *
+ * The cart is only restored for a valid, single use sid_eg token stored server side;
+ * any create-cart parameter in the query string is ignored.
  *
  * @param false $url url.
  *
@@ -161,38 +164,13 @@ function egoi_woo_run_smart_marketing_addon_sms_order_action( $action ) {
  */
 function egoi_add_multiple_products_to_cart( $url = false ) {
 
-	if ( ! class_exists( 'WC_Form_Handler' ) || empty( $_REQUEST['create-cart'] ) || false === strpos( sanitize_text_field( wp_unslash( $_REQUEST['create-cart'] ) ), ',' ) ) {
-		return false;
-	}
-	add_filter( 'wc_add_to_cart_message_html', '__return_false' );
-	$product_ids = explode( ',', sanitize_text_field( wp_unslash( $_REQUEST['create-cart'] ) ) );
-
-	if ( ! empty( $_REQUEST['sid_eg'] ) ) {
-		global $wpdb;
-		$_SESSION['sid_eg'] = sanitize_text_field( wp_unslash( $_REQUEST['sid_eg'] ) );
-		$wpdb->update( $wpdb->prefix . 'egoi_sms_abandoned_carts', array( 'status' => 'clicked' ), array( 'php_session_key' => esc_attr( $_SESSION['sid_eg'] ) ) );
-	} else {
+	if ( ! class_exists( 'WC_Form_Handler' ) || empty( $_GET['sid_eg'] ) ) {
 		return false;
 	}
 
-	WC()->cart->empty_cart();
-	foreach ( $product_ids as $id_and_quantity ) {
+	require_once plugin_dir_path( __FILE__ ) . 'includes/class-smart-marketing-addon-sms-order-abandonned-cart.php';
 
-		$id_and_quantity = explode( ':', $id_and_quantity );
-
-		$product_id = $id_and_quantity[0];
-		$quantity   = ! empty( $id_and_quantity[1] ) ? absint( $id_and_quantity[1] ) : 1;
-
-		$adding_to_cart = wc_get_product( $product_id );
-		if ( ! $adding_to_cart ) {
-			continue;
-		}
-
-		WC()->cart->add_to_cart( $product_id, $quantity );
-
-	}
-
-	return true;
+	return Smart_Marketing_Addon_Sms_Order_Abandoned_Cart::recoverCartFromLink();
 }
 
 add_action( 'wp_loaded', 'egoi_add_multiple_products_to_cart', 15 );

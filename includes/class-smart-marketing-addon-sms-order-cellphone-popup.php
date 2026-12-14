@@ -43,7 +43,11 @@ class Smart_Marketing_Addon_Sms_Order_Cellphone_Popup {
 	 * @return bool
 	 */
 	public function print_popup() {
-		if ( empty( $this->abandoned_cart ) || ! empty( $_SESSION['sid_eg'] ) ) {
+		if ( empty( $this->abandoned_cart ) ) {
+			return true;
+		}
+		// Customer is recovering a cart from an SMS link.
+		if ( function_exists( 'WC' ) && ! empty( WC()->session ) && ! empty( WC()->session->get( 'sid_eg' ) ) ) {
 			return true;
 		}
 		?>
@@ -98,7 +102,7 @@ class Smart_Marketing_Addon_Sms_Order_Cellphone_Popup {
 
 		<div id="modal-cellphone" class="egoi-public-modal-cellphone" style="display:none">
 			<form method="POST" action="#">
-				<?php wp_nonce_field( 'egoi-public-modal-cellphone' ); ?>
+				<?php wp_nonce_field( Smart_Marketing_Addon_Sms_Order_Abandoned_Cart::NONCE_ACTION ); ?>
 				<input type="hidden" name="action" value="egoiSaveCellphone" />
 				<p style="color: <?php echo esc_html( $this->abandoned_cart['text_color'] ); ?>;"> <?php echo esc_html( $this->abandoned_cart['title_pop'] ); ?> </p>
 				<p>  <span style="color: <?php echo esc_html( $this->abandoned_cart['text_color'] ); ?>;">+</span> <input type="text" name="prefixEgoiphone" placeholder="351" style="width: 50px;" /> <input type="text" name="egoiPhone" placeholder="917789988" /> </>

@@ -224,7 +224,9 @@ class Smart_Marketing_Addon_Sms_Order {
 
 		// abandoned_cart.
 		$this->loader->add_action( 'wp_head', $plugin_public, 'smsonw_notification_abandoned_cart_trigger' );
-		$this->loader->add_action( 'woocommerce_new_order', $plugin_public, 'smsonw_notification_abandoned_cart_clear' );
+		// Mark the recovered cart as sold only when the order is placed (classic and block checkout).
+		$this->loader->add_action( 'woocommerce_checkout_order_processed', $plugin_public, 'smsonw_notification_abandoned_cart_clear' );
+		$this->loader->add_action( 'woocommerce_store_api_checkout_order_processed', $plugin_public, 'smsonw_notification_abandoned_cart_clear' );
 
 		$this->loader->add_action( 'wp_ajax_egoi_cellphone_actions', $plugin_public, 'egoi_cellphone_actions' );
 		$this->loader->add_action( 'wp_ajax_nopriv_egoi_cellphone_actions', $plugin_public, 'egoi_cellphone_actions' );
