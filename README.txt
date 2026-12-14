@@ -5,7 +5,7 @@ Tags: SMS, Orders, WooCommerce, Notifications, Alert, E-goi, Marketing Automatio
 Requires at least: 4.7
 Tested up to: 6.7.2
 Requires PHP: 5.6
-Stable tag: 2.0.6
+Stable tag: 2.0.7
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -138,6 +138,13 @@ Just click on the link available at the info screen, register an account, and ge
 
 
 == Changelog ==
+= 2.0.7 =
+* Security: protect the abandoned cart phone popup and the follow price form against abuse (nonce, phone validation, rate limit)
+* Security: abandoned cart recovery links use a single use server generated token and restore the saved cart
+* Follow price notifications are only sent when the feature is enabled, and once per price change
+* Abandoned carts recovered by SMS are now marked as sold in the classic and block checkout
+* Fix the link in the abandoned cart SMS
+
 = 2.0.6 =
 * Send SMS through the E-goi Slingshot API (previous endpoint was discontinued)
 * Fix fatal error at checkout when the SMS request fails
